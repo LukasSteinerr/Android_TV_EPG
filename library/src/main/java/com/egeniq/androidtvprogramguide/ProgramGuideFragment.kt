@@ -124,6 +124,8 @@ abstract class ProgramGuideFragment<T> : Fragment(), ProgramGuideManager.Listene
         private set
     protected var currentlySelectedTimeOfDayFilterIndex = -1 // Correct value will be set later
         private set
+    protected var currentlySelectedCategoryIndex = 0
+        private set
     private var currentState: State = State.Loading
 
     private var created = false
@@ -135,6 +137,7 @@ abstract class ProgramGuideFragment<T> : Fragment(), ProgramGuideManager.Listene
     private val currentTimeIndicator get() = view?.findViewById<FrameLayout>(R.id.programguide_current_time_indicator)
     private val timeOfDayFilter get() = view?.findViewById<View>(R.id.programguide_time_of_day_filter)
     private val dayFilter get() = view?.findViewById<View>(R.id.programguide_day_filter)
+    private val categoryFilter get() = view?.findViewById<View>(R.id.programguide_category_filter)
     private val focusCatcher get() = view?.findViewById<View>(R.id.programguide_focus_catcher)
     private val contentAnimator get() = view?.findViewById<ViewAnimator>(R.id.programguide_content_animator)
     private val errorMessage get() = view?.findViewById<TextView>(R.id.programguide_error_message)
@@ -177,10 +180,25 @@ abstract class ProgramGuideFragment<T> : Fragment(), ProgramGuideManager.Listene
     abstract fun isTopMenuVisible(): Boolean
 
     /**
+     * Called to get available categories for filtering.
+     * Return empty list if category filtering is not supported.
+     */
+    open fun getAvailableCategories(): List<FilterOption> = emptyList()
+
+    /**
      * The user has selected a date, and wants to see the program guide for the date supplied in the parameter.
      * When loading data, you can use the setState(State) method to toggle between the different views.
      */
     abstract fun requestingProgramGuideFor(localDate: LocalDate)
+
+    /**
+     * Called when the user has selected a category from the category filter.
+     * Override this to handle category filtering in your implementation.
+     */
+    open fun onCategorySelected(category: FilterOption) {
+        // Default implementation - override in subclass
+        requestingProgramGuideFor(currentDate)
+    }
 
     /**
      * Denotes that the fragment wants to refresh its data, now only used at initialization.
@@ -239,7 +257,34 @@ abstract class ProgramGuideFragment<T> : Fragment(), ProgramGuideManager.Listene
      * Also you can change the display values by overriding the string resources.
      */
     private fun setupFilters(view: View) {
-        // Day filter
+        // Category filter - replaces day and time filters
+        val categoryFilterOptions = getAvailableCategories()
+        
+        if (categoryFilterOptions.isNotEmpty()) {
+            val categoryFilter = view.findViewById<View>(R.id.programguide_category_filter)
+            categoryFilter?.findViewById<TextView>(R.id.programguide_filter_title)?.text =
+                categoryFilterOptions[currentlySelectedCategoryIndex].displayTitle
+            categoryFilter?.setOnClickListener { filterView ->
+                AlertDialog.Builder(filterView.context)
+                    .setTitle("Select Category")
+                    .setSingleChoiceItems(
+                        categoryFilterOptions.map { it.displayTitle }.toTypedArray(),
+                        currentlySelectedCategoryIndex
+                    ) { dialogInterface, position ->
+                        currentlySelectedCategoryIndex = position
+                        dialogInterface.dismiss()
+
+                        categoryFilter.findViewById<TextView>(R.id.programguide_filter_title)?.text =
+                            categoryFilterOptions[currentlySelectedCategoryIndex].displayTitle
+                        didScrollToBestProgramme = false
+                        setJumpToLiveButtonVisible(false)
+                        onCategorySelected(categoryFilterOptions[position])
+                    }
+                    .show()
+            }
+        }
+
+        // Keep the day filter functionality but hide it from UI
         val now = FixedZonedDateTime.now().withZoneSameInstant(DISPLAY_TIMEZONE)
         val dayFilterOptions =
             (-SELECTABLE_DAYS_IN_PAST until SELECTABLE_DAYS_IN_FUTURE).map { dayIndex ->
@@ -267,79 +312,10 @@ abstract class ProgramGuideFragment<T> : Fragment(), ProgramGuideManager.Listene
                     )
                 }
             }
-        val dayFilter = view.findViewById<View>(R.id.programguide_day_filter)
-        dayFilter.findViewById<TextView>(R.id.programguide_filter_title).text =
-            dayFilterOptions[currentlySelectedFilterIndex].displayTitle
-        dayFilter.setOnClickListener { filterView ->
-            AlertDialog.Builder(filterView.context)
-                .setTitle(R.string.programguide_day_selector_title)
-                .setSingleChoiceItems(
-                    dayFilterOptions.map { it.displayTitle }.toTypedArray(),
-                    currentlySelectedFilterIndex
-                ) { dialogInterface, position ->
-                    currentlySelectedFilterIndex = position
-                    dialogInterface.dismiss()
-
-                    dayFilter.findViewById<TextView>(R.id.programguide_filter_title).text =
-                        dayFilterOptions[currentlySelectedFilterIndex].displayTitle
-                    didScrollToBestProgramme = false
-                    setJumpToLiveButtonVisible(false)
-                    currentDate =
-                        LocalDate.parse(dayFilterOptions[position].value, FILTER_DATE_FORMATTER)
-                    requestingProgramGuideFor(currentDate)
-                }
-                .show()
-
-        }
-
-        // Time of day filter
-        val isItMorning = now.hour < MORNING_UNTIL_HOUR
-        val isItAfternoon = !isItMorning && now.hour < AFTERNOON_UNTIL_HOUR
-        val isItEvening = !isItMorning && !isItAfternoon
-
-        val timeOfDayFilterOptions = listOf(
-            FilterOption(
-                getString(R.string.programguide_part_of_day_morning),
-                TIME_OF_DAY_MORNING,
-                isItMorning
-            ),
-            FilterOption(
-                getString(R.string.programguide_part_of_day_afternoon),
-                TIME_OF_DAY_AFTERNOON,
-                isItAfternoon
-            ),
-            FilterOption(
-                getString(R.string.programguide_part_of_day_evening),
-                TIME_OF_DAY_EVENING,
-                isItEvening
-            )
-        )
-
-        if (currentlySelectedTimeOfDayFilterIndex == -1) {
-            currentlySelectedTimeOfDayFilterIndex = when {
-                isItMorning -> 0
-                isItAfternoon -> 1
-                else -> 2
-            }
-        }
-        val timeOfDayFilter = view.findViewById<View>(R.id.programguide_time_of_day_filter)
-        timeOfDayFilter.findViewById<TextView>(R.id.programguide_filter_title).text =
-            timeOfDayFilterOptions[currentlySelectedTimeOfDayFilterIndex].displayTitle
-        timeOfDayFilter?.setOnClickListener {
-            AlertDialog.Builder(it.context)
-                .setTitle(R.string.programguide_day_time_selector_title)
-                .setSingleChoiceItems(
-                    timeOfDayFilterOptions.map { option -> option.displayTitle }.toTypedArray(),
-                    currentlySelectedTimeOfDayFilterIndex
-                ) { dialogInterface, position ->
-                    currentlySelectedTimeOfDayFilterIndex = position
-                    timeOfDayFilter.findViewById<TextView>(R.id.programguide_filter_title).text =
-                        timeOfDayFilterOptions[currentlySelectedTimeOfDayFilterIndex].displayTitle
-                    dialogInterface.dismiss()
-                    autoScrollToBestProgramme(useTimeOfDayFilter = true)
-                }
-                .show()
-        }
+        
+        // Hide the original day and time filters from UI
+        view.findViewById<View>(R.id.programguide_day_filter)?.visibility = View.GONE
+        view.findViewById<View>(R.id.programguide_time_of_day_filter)?.visibility = View.GONE
     }
 
     /**
